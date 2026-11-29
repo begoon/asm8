@@ -1603,7 +1603,100 @@ var DATA_DIRECTIVES = new Set(["DB", "DW", "DS"]);
 if (false) {}
 
 // docs/build-info.ts
-var BUILD_TIME = "2026-10-31 15:35:40";
+var BUILD_TIME = "2026-11-29 08:51:41";
+
+// docs/inline-panel.ts
+var arrowSteps = new Map([
+  ["ArrowLeft", { x: -16, y: 0 }],
+  ["ArrowRight", { x: 16, y: 0 }],
+  ["ArrowUp", { x: 0, y: -16 }],
+  ["ArrowDown", { x: 0, y: 16 }]
+]);
+function makePanelDraggable(panel, handle) {
+  const viewport = window.visualViewport;
+  const header = handle.parentElement ?? handle;
+  let position;
+  let drag;
+  function windowBounds() {
+    const left = viewport?.offsetLeft ?? 0;
+    const top = viewport?.offsetTop ?? 0;
+    const width = viewport?.width ?? document.documentElement.clientWidth;
+    const height = viewport?.height ?? document.documentElement.clientHeight;
+    return { left, top, width, height, right: left + width, bottom: top + height };
+  }
+  function moveTo(x, y) {
+    const visible = windowBounds();
+    panel.classList.add("is-floating");
+    panel.style.maxWidth = `${visible.width}px`;
+    panel.style.maxHeight = `${visible.height}px`;
+    const bounds = panel.getBoundingClientRect();
+    position = {
+      x: Math.max(visible.left, Math.min(x, visible.right - bounds.width)),
+      y: Math.max(visible.top, Math.min(y, visible.bottom - bounds.height))
+    };
+    panel.style.left = `${position.x}px`;
+    panel.style.top = `${position.y}px`;
+  }
+  function keepInViewport() {
+    if (panel.hidden)
+      return;
+    if (position) {
+      moveTo(position.x, position.y);
+      return;
+    }
+    const visible = windowBounds();
+    const dock = panel.getBoundingClientRect();
+    if (dock.left < visible.left || dock.right > visible.right || dock.top < visible.top || dock.bottom > visible.bottom || panel.clientHeight < header.offsetHeight) {
+      moveTo(dock.left, dock.top);
+    }
+  }
+  handle.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || event.button !== 0 || drag)
+      return;
+    const { left, top } = panel.getBoundingClientRect();
+    drag = {
+      id: event.pointerId,
+      offset: { x: event.clientX - left, y: event.clientY - top }
+    };
+    handle.focus({ preventScroll: true });
+    handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener("pointermove", (event) => {
+    if (drag?.id === event.pointerId) {
+      moveTo(event.clientX - drag.offset.x, event.clientY - drag.offset.y);
+    }
+  });
+  handle.addEventListener("lostpointercapture", (event) => {
+    if (drag?.id === event.pointerId)
+      drag = undefined;
+  });
+  handle.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && position) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (drag)
+        handle.releasePointerCapture(drag.id);
+      drag = undefined;
+      position = undefined;
+      panel.classList.remove("is-floating");
+      for (const property of ["left", "top", "max-width", "max-height"]) {
+        panel.style.removeProperty(property);
+      }
+      keepInViewport();
+      return;
+    }
+    const step = arrowSteps.get(event.key);
+    if (!step)
+      return;
+    event.preventDefault();
+    const { left, top } = panel.getBoundingClientRect();
+    moveTo(left + step.x, top + step.y);
+  });
+  window.addEventListener("resize", keepInViewport);
+  viewport?.addEventListener("resize", keepInViewport);
+  viewport?.addEventListener("scroll", keepInViewport);
+  new ResizeObserver(keepInViewport).observe(panel);
+}
 
 // docs/tab-includes.ts
 function tabIncludeOptions(tabs, file) {
@@ -1667,6 +1760,7 @@ var ACTIVE_KEY = "asm8-playground:active";
 var MAIN_KEY = "asm8-playground:main";
 var THEME_KEY = "asm8-playground:theme";
 var FORMAT_KEY = "asm8-playground:format";
+var EMULATOR_DESTINATION_KEY = "asm8-playground:emulator-destination";
 var DEFAULT_FILENAME = "program.asm";
 var OUTPUT_FORMATS = [
   "asm",
@@ -2486,6 +2580,75 @@ downloadBtn.addEventListener("click", () => {
 });
 var EMULATOR_URL_DEFAULT = "https://rk86.ru/";
 var EMULATOR_URL = window.asm8EmulatorUrl ?? EMULATOR_URL_DEFAULT;
+var inlineEmulator = window.asm8InlineEmulator;
+var destination = document.getElementById("emulator-destination");
+var inlinePanel = document.getElementById("inline-emulator");
+var inlineMount = document.getElementById("inline-emulator-mount");
+var inlineStatus = document.getElementById("inline-emulator-status");
+var inlineControlsPanel = document.getElementById("inline-emulator-controls");
+var inlinePause = document.getElementById("inline-emulator-pause");
+var inlineRestart = document.getElementById("inline-emulator-restart");
+var inlineReset = document.getElementById("inline-emulator-reset");
+var inlineControls;
+var inlineRequest = 0;
+if (inlineEmulator) {
+  makePanelDraggable(inlinePanel, document.getElementById("inline-emulator-handle"));
+  destination.hidden = false;
+  document.getElementById("emulator-destination-label").hidden = false;
+  try {
+    if (localStorage.getItem(EMULATOR_DESTINATION_KEY) === "inline") {
+      destination.value = "inline";
+    }
+  } catch {}
+  destination.addEventListener("change", () => {
+    inlinePanel.hidden = destination.value !== "inline" || inlineRequest === 0;
+    try {
+      localStorage.setItem(EMULATOR_DESTINATION_KEY, destination.value);
+    } catch {}
+  });
+  inlinePause.addEventListener("click", () => {
+    if (!inlineControls)
+      return;
+    inlineControls.setPaused(!inlineControls.paused);
+    updateInlineControls();
+  });
+  inlineRestart.addEventListener("click", () => {
+    const controls = inlineControls;
+    if (controls)
+      runInlineOperation(() => controls.restartProgram());
+  });
+  inlineReset.addEventListener("click", () => {
+    inlineControls?.reset();
+    updateInlineControls();
+  });
+}
+function updateInlineControls(busy = false) {
+  inlineControlsPanel.hidden = !inlineControls;
+  inlinePause.textContent = inlineControls?.paused ? "Start" : "Stop";
+  const disabled = busy || !inlineControls;
+  inlinePause.disabled = inlineRestart.disabled = inlineReset.disabled = disabled;
+}
+async function runInlineOperation(operation, status = "") {
+  const request = ++inlineRequest;
+  updateInlineControls(true);
+  inlineStatus.textContent = status;
+  try {
+    const controls = await operation();
+    if (request === inlineRequest) {
+      if (controls)
+        inlineControls = controls;
+      inlineStatus.textContent = "";
+    }
+  } catch (error) {
+    if (request === inlineRequest) {
+      const message = error instanceof Error ? error.message : String(error);
+      inlineStatus.textContent = `Inline emulator: ${message}`;
+    }
+  } finally {
+    if (request === inlineRequest)
+      updateInlineControls();
+  }
+}
 var HANDOFF_PREFIX = "asm8-handoff:";
 var HANDOFF_TTL_MS = 60 * 60 * 1000;
 function sweepStaleHandoffs() {
@@ -2518,8 +2681,14 @@ function sendToEmulator(mode) {
   const rk = buildOutput("rk");
   if (!rk)
     return;
+  const filename = outputName("rk");
+  if (inlineEmulator && destination.value === "inline") {
+    inlinePanel.hidden = false;
+    runInlineOperation(() => inlineEmulator(inlineMount, { bytes: rk, filename, mode }), inlineMount.firstElementChild ? "" : "Starting emulator…");
+    return;
+  }
   const target = new URL(EMULATOR_URL, location.href);
-  const dataUrl = `data:;name=${outputName("rk")};base64,${toBase64(rk)}`;
+  const dataUrl = `data:;name=${filename};base64,${toBase64(rk)}`;
   if (target.origin === location.origin) {
     sweepStaleHandoffs();
     const id = newHandoffId();

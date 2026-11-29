@@ -1,5 +1,6 @@
 import { asm, AsmError, lineInfo, type LineInfo, type Section } from "../asm8";
 import { BUILD_TIME } from "./build-info";
+import { makePanelDraggable } from "./inline-panel";
 import { includeClosure, tabIncludeOptions } from "./tab-includes";
 
 // The "Example" dropdown is populated from a runtime-loaded manifest —
@@ -18,9 +19,28 @@ interface ExampleManifestEntry {
   filename: string;
 }
 
+type EmulatorMode = "run" | "load";
+interface EmulatorProgram {
+  bytes: Uint8Array;
+  filename: string;
+  mode: EmulatorMode;
+}
+
+interface InlineEmulatorControls {
+  readonly paused: boolean;
+  setPaused(paused: boolean): void;
+  restartProgram(): Promise<void>;
+  reset(): void;
+}
+
 declare global {
   interface Window {
     asm8Examples?: ExampleManifestEntry[];
+    asm8EmulatorUrl?: string;
+    asm8InlineEmulator?: (
+      mount: HTMLElement,
+      program: EmulatorProgram,
+    ) => Promise<InlineEmulatorControls | void>;
   }
 }
 
@@ -55,6 +75,7 @@ const ACTIVE_KEY = "asm8-playground:active";
 const MAIN_KEY = "asm8-playground:main";
 const THEME_KEY = "asm8-playground:theme";
 const FORMAT_KEY = "asm8-playground:format";
+const EMULATOR_DESTINATION_KEY = "asm8-playground:emulator-destination";
 const DEFAULT_FILENAME = "program.asm";
 
 type OutputFormat = "asm" | "bin" | "rk" | "rkr" | "rks" | "pki" | "gam";
@@ -993,9 +1014,90 @@ downloadBtn.addEventListener("click", () => {
 // can override it via `window.asm8EmulatorUrl = "../"` in index.html
 // (before the playground.js <script type="module"> tag).
 const EMULATOR_URL_DEFAULT = "https://rk86.ru/";
-const EMULATOR_URL =
-  (window as unknown as { asm8EmulatorUrl?: string }).asm8EmulatorUrl ??
-  EMULATOR_URL_DEFAULT;
+const EMULATOR_URL = window.asm8EmulatorUrl ?? EMULATOR_URL_DEFAULT;
+
+const inlineEmulator = window.asm8InlineEmulator;
+const destination = document.getElementById(
+  "emulator-destination",
+) as HTMLSelectElement;
+const inlinePanel = document.getElementById("inline-emulator")!;
+const inlineMount = document.getElementById("inline-emulator-mount")!;
+const inlineStatus = document.getElementById("inline-emulator-status")!;
+const inlineControlsPanel = document.getElementById("inline-emulator-controls")!;
+const inlinePause = document.getElementById(
+  "inline-emulator-pause",
+) as HTMLButtonElement;
+const inlineRestart = document.getElementById(
+  "inline-emulator-restart",
+) as HTMLButtonElement;
+const inlineReset = document.getElementById(
+  "inline-emulator-reset",
+) as HTMLButtonElement;
+let inlineControls: InlineEmulatorControls | undefined;
+let inlineRequest = 0;
+
+if (inlineEmulator) {
+  makePanelDraggable(
+    inlinePanel,
+    document.getElementById("inline-emulator-handle")!,
+  );
+  destination.hidden = false;
+  document.getElementById("emulator-destination-label")!.hidden = false;
+  try {
+    if (localStorage.getItem(EMULATOR_DESTINATION_KEY) === "inline") {
+      destination.value = "inline";
+    }
+  } catch {}
+  destination.addEventListener("change", () => {
+    inlinePanel.hidden = destination.value !== "inline" || inlineRequest === 0;
+    try {
+      localStorage.setItem(EMULATOR_DESTINATION_KEY, destination.value);
+    } catch {}
+  });
+  inlinePause.addEventListener("click", () => {
+    if (!inlineControls) return;
+    inlineControls.setPaused(!inlineControls.paused);
+    updateInlineControls();
+  });
+  inlineRestart.addEventListener("click", () => {
+    const controls = inlineControls;
+    if (controls) void runInlineOperation(() => controls.restartProgram());
+  });
+  inlineReset.addEventListener("click", () => {
+    inlineControls?.reset();
+    updateInlineControls();
+  });
+}
+
+function updateInlineControls(busy = false) {
+  inlineControlsPanel.hidden = !inlineControls;
+  inlinePause.textContent = inlineControls?.paused ? "Start" : "Stop";
+  const disabled = busy || !inlineControls;
+  inlinePause.disabled = inlineRestart.disabled = inlineReset.disabled = disabled;
+}
+
+async function runInlineOperation(
+  operation: () => Promise<InlineEmulatorControls | void>,
+  status = "",
+) {
+  const request = ++inlineRequest;
+  updateInlineControls(true);
+  inlineStatus.textContent = status;
+  try {
+    const controls = await operation();
+    if (request === inlineRequest) {
+      if (controls) inlineControls = controls;
+      inlineStatus.textContent = "";
+    }
+  } catch (error) {
+    if (request === inlineRequest) {
+      const message = error instanceof Error ? error.message : String(error);
+      inlineStatus.textContent = `Inline emulator: ${message}`;
+    }
+  } finally {
+    if (request === inlineRequest) updateInlineControls();
+  }
+}
 
 const HANDOFF_PREFIX = "asm8-handoff:";
 const HANDOFF_TTL_MS = 60 * 60 * 1000;
@@ -1030,11 +1132,20 @@ function newHandoffId(): string {
 // localStorage (see sweepStaleHandoffs) and the mode is carried as the
 // query param name (?handoff= / ?loadoff=); cross-origin passes the
 // data-URL directly as ?run= / ?load=.
-function sendToEmulator(mode: "run" | "load") {
+function sendToEmulator(mode: EmulatorMode) {
   const rk = buildOutput("rk");
   if (!rk) return;
+  const filename = outputName("rk");
+  if (inlineEmulator && destination.value === "inline") {
+    inlinePanel.hidden = false;
+    void runInlineOperation(
+      () => inlineEmulator(inlineMount, { bytes: rk, filename, mode }),
+      inlineMount.firstElementChild ? "" : "Starting emulator…",
+    );
+    return;
+  }
   const target = new URL(EMULATOR_URL, location.href);
-  const dataUrl = `data:;name=${outputName("rk")};base64,${toBase64(rk)}`;
+  const dataUrl = `data:;name=${filename};base64,${toBase64(rk)}`;
 
   if (target.origin === location.origin) {
     sweepStaleHandoffs();
