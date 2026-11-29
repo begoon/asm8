@@ -17,6 +17,7 @@ interface ExampleManifestEntry {
   name: string;
   filename: string;
 }
+
 declare global {
   interface Window {
     asm8Examples?: ExampleManifestEntry[];
@@ -85,8 +86,12 @@ let main: number | null = null;
 type Theme = "dark" | "light";
 
 function applyTheme(t: Theme) {
-  document.body.classList.toggle("theme-light", t === "light");
-  themeBtn.textContent = t === "light" ? "dark" : "light";
+  const light = t === "light";
+  document.body.classList.toggle("theme-light", light);
+  themeIcon.textContent = light ? "☾" : "☀\uFE0E";
+  const label = light ? "Switch to dark theme" : "Switch to light theme";
+  themeBtn.setAttribute("aria-label", label);
+  themeBtn.title = label;
 }
 
 function loadTheme(): Theme {
@@ -131,6 +136,7 @@ const downloadFormatSel = document.getElementById(
 const runBinBtn = document.getElementById("run-bin") as HTMLButtonElement;
 const resetBtn = document.getElementById("reset") as HTMLButtonElement;
 const themeBtn = document.getElementById("theme") as HTMLButtonElement;
+const themeIcon = themeBtn.querySelector("span")!;
 const filenameInput = document.getElementById("filename") as HTMLInputElement;
 const mainSelect = document.getElementById("main-file") as HTMLSelectElement;
 const tabsEl = document.getElementById("tabs") as HTMLDivElement;
@@ -246,10 +252,11 @@ for (const ex of EXAMPLES) {
 
 select.addEventListener("change", async () => {
   const ex = EXAMPLES.find((e) => e.name === select.value);
+  select.value = "";
   if (!ex) return;
   const exSource = await ex.source;
   captureView();
-  const uniqueName = uniqueFilename(ex.filename);
+  const uniqueName = uniqueFilename(ex.filename, null);
   tabs.push({ filename: uniqueName, source: exSource });
   active = tabs.length - 1;
   showTab(tabs[active]);
@@ -258,25 +265,18 @@ select.addEventListener("change", async () => {
   onChange();
 });
 
-function uniqueFilename(base: string): string {
-  if (!tabs.some((t, i) => i !== active && t.filename === base)) return base;
+function uniqueFilename(base: string, exclude: number | null = active): string {
+  if (!tabs.some((t, i) => i !== exclude && t.filename === base)) return base;
   const m = base.match(/^(.*?)(\.[^.]*)?$/);
   const stem = m ? m[1] : base;
   const ext = m && m[2] ? m[2] : "";
   let n = 2;
   while (
-    tabs.some((t, i) => i !== active && t.filename === `${stem}-${n}${ext}`)
+    tabs.some((t, i) => i !== exclude && t.filename === `${stem}-${n}${ext}`)
   )
     n++;
   return `${stem}-${n}${ext}`;
 }
-
-function deselectExample() {
-  if (select.value) select.value = "";
-}
-
-source.addEventListener("input", deselectExample);
-filenameInput.addEventListener("input", deselectExample);
 
 function esc(s: string): string {
   return s
@@ -759,7 +759,6 @@ function switchTab(i: number) {
   showTab(tabs[active]);
   saveTabs();
   renderTabs();
-  deselectExample();
   compile();
   syncScroll();
 }
@@ -771,7 +770,6 @@ function newTab() {
   showTab(tabs[active]);
   saveTabs();
   renderTabs();
-  deselectExample();
   compile();
   syncScroll();
 }
@@ -802,7 +800,6 @@ async function closeTab(i: number) {
   showTab(tabs[active]);
   saveTabs();
   renderTabs();
-  deselectExample();
   compile();
   syncScroll();
 }
@@ -1092,7 +1089,6 @@ resetBtn.addEventListener("click", async () => {
   const uniqueName = uniqueFilename(def.filename);
   tabs[active] = { filename: uniqueName, source: defSource };
   showTab(tabs[active]);
-  select.value = def.name;
   saveTabs();
   renderTabs();
   onChange();

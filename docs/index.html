@@ -13,9 +13,8 @@
         <div class="build-time" id="build-time"></div>
       </div>
       <div class="toolbar">
-        <label for="example">Example:</label>
-        <select id="example">
-          <option value="">— load example —</option>
+        <select id="example" aria-label="Examples">
+          <option value="" selected disabled hidden>Examples</option>
         </select>
         <label for="filename">File:</label>
         <input
@@ -71,7 +70,14 @@
           <option value="bin">.bin</option>
         </select>
         <button type="button" id="reset" class="danger">reset</button>
-        <button type="button" id="theme" title="toggle theme">theme</button>
+        <button
+          type="button"
+          id="theme"
+          aria-label="Switch to dark theme"
+          title="Switch to dark theme"
+        >
+          <span aria-hidden="true">☾</span>
+        </button>
       </div>
     </header>
     <main>
