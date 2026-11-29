@@ -108,19 +108,16 @@ type Theme = "dark" | "light";
 
 function applyTheme(t: Theme) {
   const light = t === "light";
-  document.body.classList.toggle("theme-light", light);
-  themeIcon.textContent = light ? "☾" : "☀\uFE0E";
+  document.documentElement.classList.toggle("theme-light", light);
   const label = light ? "Switch to dark theme" : "Switch to light theme";
   themeBtn.setAttribute("aria-label", label);
   themeBtn.title = label;
 }
 
-function loadTheme(): Theme {
-  try {
-    return localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light";
-  } catch {
-    return "light";
-  }
+function currentTheme(): Theme {
+  return document.documentElement.classList.contains("theme-light")
+    ? "light"
+    : "dark";
 }
 
 function saveTheme(t: Theme) {
@@ -157,7 +154,6 @@ const downloadFormatSel = document.getElementById(
 const runBinBtn = document.getElementById("run-bin") as HTMLButtonElement;
 const resetBtn = document.getElementById("reset") as HTMLButtonElement;
 const themeBtn = document.getElementById("theme") as HTMLButtonElement;
-const themeIcon = themeBtn.querySelector("span")!;
 const filenameInput = document.getElementById("filename") as HTMLInputElement;
 const mainSelect = document.getElementById("main-file") as HTMLSelectElement;
 const tabsEl = document.getElementById("tabs") as HTMLDivElement;
@@ -1209,14 +1205,12 @@ const buildTimeEl = document.getElementById("build-time");
 if (buildTimeEl && BUILD_TIME) buildTimeEl.textContent = BUILD_TIME;
 
 themeBtn.addEventListener("click", () => {
-  const next: Theme = document.body.classList.contains("theme-light")
-    ? "dark"
-    : "light";
+  const next = currentTheme() === "light" ? "dark" : "light";
   applyTheme(next);
   saveTheme(next);
 });
 
-applyTheme(loadTheme());
+applyTheme(currentTheme());
 
 function numOrUndef(v: unknown): number | undefined {
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
