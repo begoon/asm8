@@ -12,9 +12,14 @@ build-playground:
 run-playground:
     python3 -m http.server -d docs 3000
 
-publish: test
+# asm8080 is published to npm by .github/workflows/publish.yml when a vX.Y.Z
+# tag is pushed on main; see RELEASING.md.
+bump: test
     npm version patch --no-git-tag-version
-    npm publish
+
+tag:
+    git tag "v$(node -p 'require("./package.json").version')"
+    git push origin "v$(node -p 'require("./package.json").version')"
 
 clean:
     rm -f *.sym *.map *.lst
