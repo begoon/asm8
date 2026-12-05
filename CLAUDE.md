@@ -239,7 +239,14 @@ edit it in place without rebuilding.
 window.asm8EmulatorUrl = "../";
 ```
 
-The editor is multi-tab. State lives under two keys:
+The editor is multi-tab. The open files form a **workspace**: "Without
+project" (the original storage, which existing users already have) or a
+named project. Storage lives in `docs/projects.ts` (pure, storage
+injected, tested in `tests/playground-projects.test.ts`).
+
+"Without project" keeps the pre-projects keys and format. **Never rename,
+migrate or delete these keys** — older builds and existing users rely on
+them:
 
 - `asm8-playground:tabs` — JSON array of `{ filename, source }` plus
   optional `selectionStart`, `selectionEnd`, `scrollTop`, `scrollLeft`
@@ -247,10 +254,33 @@ The editor is multi-tab. State lives under two keys:
   edit, tab switch and `pagehide`; restored by `showTab()` so switching
   tabs or reloading lands where the user left off instead of at the end)
 - `asm8-playground:active` — active tab index
+- `asm8-playground:main` — main tab index, `""` for active-tab mode
+
+Projects use only new keys, so older builds simply don't see them:
+
+- `asm8-playground:projects` — JSON array of `{ id, name, created }`
+- `asm8-playground:project:<id>` — JSON `{ tabs, active, main }`, same
+  tab shape as above
+- `asm8-playground:current-project` — open project id, `""` for none.
+  An unknown id or unreadable project falls back to "Without project".
+
+Project names are trimmed, unique ignoring case, and "Without project" is
+reserved. The toolbar shows the open project's name as a button
+(`#project-button`, sized to the name) that opens `#project-menu`
+(projects, new / new from open files / rename / delete, download, open
+file); `#project-download` downloads the workspace. The project file is
+JSON `{ format: "asm8-project", version: 1, name, main, active, files:
+[{ filename, source }] }` with `main` / `active` stored as filenames.
+Opening a file always creates a new project (name disambiguated as
+`Name (2)`), never overwrites. Failed saves (quota) show `#storage-error`
+instead of being swallowed. `askPrompt()` is the in-page text-input
+dialog, alongside `askConfirm()`.
 
 Extra keys: `asm8-playground:theme` (`light`/`dark`, defaults to light) and
 the legacy `asm8-playground:source` / `:filename` (read once for migration
 from the pre-tabs single-file storage).
+
+The build time is a fixed badge in the bottom-right corner (`#build-time`).
 
 Conventions:
 

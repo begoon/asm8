@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Playground projects: a project is a named set of open files. The
+  **Project** button in the toolbar switches between "Without project"
+  and saved projects and can create, rename (with validation) and delete
+  them (with confirmation). "Without project" is the existing storage, so
+  files saved before projects keep working unchanged, including in older
+  builds. The download button next to it saves the open files as a
+  `.asm8.json` project file; "Open project file…" loads one as a new
+  project. Failed browser saves now show an error instead of being lost
+  silently.
+- Playground: the build time moved to a small badge in the bottom-right
+  corner, and the title lines up with the toolbar.
+
 ## 1.0.35 — 2026-10-31
 
 - Add binary number literals with a case-insensitive `b` suffix:
