@@ -1211,7 +1211,11 @@ function openBbcode() {
   bbcodeText.value = code;
   bbcodeText.scrollTop = 0;
   bbcodeCopied.textContent = "";
-  bbcodeModal.dataset.post = bbcodePost(link, entry.filename, code);
+  bbcodeModal.dataset.post = bbcodePost(
+    link,
+    `Запустить ${entry.filename}`,
+    code,
+  );
   bbcodeModal.hidden = false;
   bbcodeCopyButton.focus();
 }

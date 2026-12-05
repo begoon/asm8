@@ -330,7 +330,7 @@ Conventions:
   pointing at rk86.ru even from an embed. GitHub Pages answers 414 once the
   request reaches 8 KB, so links over `MAX_RUN_LINK_LENGTH` (8000) are
   refused and only the source is copied. Copy puts
-  `[url=<link>]<main file>[/url]`, a blank line and the code on the
+  `[url=<link>]Запустить <main file>[/url]`, a blank line and the code on the
   clipboard. Pure helpers live in `docs/share.ts`, tested in
   `tests/playground-share.test.ts`.
 - **run** is wired to `.rk` regardless of the download format — the
