@@ -176,6 +176,9 @@ const downloadBtn = document.getElementById(
 const downloadMenu = document.getElementById("download-menu") as HTMLDivElement;
 const bbcodeButton = document.getElementById("bbcode-btn") as HTMLButtonElement;
 const bbcodeModal = document.getElementById("bbcode-modal") as HTMLDivElement;
+const bbcodeLinkTextInput = document.getElementById(
+  "bbcode-link-text",
+) as HTMLInputElement;
 const bbcodeLinkInput = document.getElementById(
   "bbcode-link",
 ) as HTMLInputElement;
@@ -1171,6 +1174,20 @@ document.addEventListener("pointerdown", (e) => {
 // with the main file's name, followed by the source in [code] blocks (the
 // main file and everything it includes).
 
+// The open share dialog: its run link (null when there is none) and the
+// source blocks. The post is rebuilt from these as the link text is edited.
+let shareLink: string | null = null;
+let shareCode = "";
+
+function renderSharePost() {
+  bbcodeText.value = bbcodePost(
+    shareLink,
+    bbcodeLinkTextInput.value,
+    shareCode,
+  );
+  bbcodeCopied.textContent = "";
+}
+
 function openBbcode() {
   captureView();
   const file = asmName();
@@ -1208,14 +1225,12 @@ function openBbcode() {
   bbcodeLinkInput.placeholder = link ? "" : "no run link";
   bbcodeLinkStatus.textContent = status;
   bbcodeLinkStatus.classList.toggle("error", error);
-  bbcodeText.value = code;
+  shareLink = link;
+  shareCode = code;
+  bbcodeLinkTextInput.value = `Запустить ${entry.filename}`;
+  bbcodeLinkTextInput.disabled = !link;
+  renderSharePost();
   bbcodeText.scrollTop = 0;
-  bbcodeCopied.textContent = "";
-  bbcodeModal.dataset.post = bbcodePost(
-    link,
-    `Запустить ${entry.filename}`,
-    code,
-  );
   bbcodeModal.hidden = false;
   bbcodeCopyButton.focus();
 }
@@ -1226,6 +1241,7 @@ function closeBbcode() {
 }
 
 bbcodeButton.addEventListener("click", openBbcode);
+bbcodeLinkTextInput.addEventListener("input", renderSharePost);
 bbcodeCloseButton.addEventListener("click", closeBbcode);
 bbcodeModal.addEventListener("click", (e) => {
   if (e.target === bbcodeModal) closeBbcode();
@@ -1237,7 +1253,7 @@ bbcodeModal.addEventListener("keydown", (e) => {
   }
 });
 bbcodeCopyButton.addEventListener("click", async () => {
-  const post = bbcodeModal.dataset.post ?? "";
+  const post = bbcodeText.value;
   try {
     await navigator.clipboard.writeText(post);
     bbcodeCopied.textContent = bbcodeLinkInput.value

@@ -331,7 +331,9 @@ Conventions:
   request reaches 8 KB, so links over `MAX_RUN_LINK_LENGTH` (8000) are
   refused and only the source is copied. Copy puts
   `[url=<link>]Запустить <main file>[/url]`, a blank line and the code on the
-  clipboard. Pure helpers live in `docs/share.ts`, tested in
+  clipboard. The link text (`#bbcode-link-text`, prefilled with
+  `Запустить <main file>`) is editable, and the text area previews the
+  whole post exactly as it is copied. Pure helpers live in `docs/share.ts`, tested in
   `tests/playground-share.test.ts`.
 - **run** is wired to `.rk` regardless of the download format — the
   emulator's autoload handler only accepts that envelope.
