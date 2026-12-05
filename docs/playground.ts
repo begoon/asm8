@@ -1,6 +1,25 @@
 import { asm, AsmError, lineInfo, type LineInfo, type Section } from "../asm8";
 import { BUILD_TIME } from "./build-info";
 import { makePanelDraggable } from "./inline-panel";
+import {
+  createProject,
+  currentProjectId,
+  deleteProject,
+  exportProject,
+  listProjects,
+  loadLegacyWorkspace,
+  loadProjectWorkspace,
+  nextProjectName,
+  NO_PROJECT_NAME,
+  parseProjectFile,
+  renameProject,
+  saveWorkspace,
+  setCurrentProjectId,
+  sortProjects,
+  uniqueProjectName,
+  validateProjectName,
+  type Workspace,
+} from "./projects";
 import { includeClosure, tabIncludeOptions } from "./tab-includes";
 
 // The "Example" dropdown is populated from a runtime-loaded manifest —
@@ -70,9 +89,6 @@ function tabMatchesExample(t: Tab): boolean {
 
 const STORAGE_KEY = "asm8-playground:source";
 const FILENAME_KEY = "asm8-playground:filename";
-const TABS_KEY = "asm8-playground:tabs";
-const ACTIVE_KEY = "asm8-playground:active";
-const MAIN_KEY = "asm8-playground:main";
 const THEME_KEY = "asm8-playground:theme";
 const FORMAT_KEY = "asm8-playground:format";
 const EMULATOR_DESTINATION_KEY = "asm8-playground:emulator-destination";
@@ -103,6 +119,9 @@ interface Tab {
 let tabs: Tab[] = [];
 let active = 0;
 let main: number | null = null;
+// The open project's id, or null for "Without project" (the original,
+// pre-projects storage keys).
+let currentProject: string | null = null;
 
 type Theme = "dark" | "light";
 
@@ -157,6 +176,34 @@ const themeBtn = document.getElementById("theme") as HTMLButtonElement;
 const filenameInput = document.getElementById("filename") as HTMLInputElement;
 const mainSelect = document.getElementById("main-file") as HTMLSelectElement;
 const tabsEl = document.getElementById("tabs") as HTMLDivElement;
+const projectButton = document.getElementById(
+  "project-button",
+) as HTMLButtonElement;
+const projectNameElement = document.getElementById(
+  "project-name",
+) as HTMLSpanElement;
+const projectMenu = document.getElementById("project-menu") as HTMLDivElement;
+const projectDownloadButton = document.getElementById(
+  "project-download",
+) as HTMLButtonElement;
+const projectInput = document.getElementById(
+  "project-input",
+) as HTMLInputElement;
+const storageErrorElement = document.getElementById(
+  "storage-error",
+) as HTMLDivElement;
+const promptModal = document.getElementById("prompt-modal") as HTMLDivElement;
+const promptForm = document.getElementById("prompt-form") as HTMLFormElement;
+const promptMessage = document.getElementById(
+  "prompt-message",
+) as HTMLLabelElement;
+const promptInput = document.getElementById("prompt-input") as HTMLInputElement;
+const promptErrorElement = document.getElementById(
+  "prompt-error",
+) as HTMLDivElement;
+const promptCancel = document.getElementById(
+  "prompt-cancel",
+) as HTMLButtonElement;
 
 function asmName(): string {
   return filenameInput.value.trim() || DEFAULT_FILENAME;
@@ -399,9 +446,56 @@ modal.addEventListener("click", (e) => {
   if (e.target === modal) closeModal();
 });
 
+let promptResolver: ((value: string | null) => void) | null = null;
+let promptValidate: (value: string) => string | null = () => null;
+
+// In-page replacement for window.prompt(). `validate` returns an error
+// message to keep the dialog open, or null to accept the value.
+function askPrompt(
+  message: string,
+  value: string,
+  validate: (value: string) => string | null,
+): Promise<string | null> {
+  promptMessage.textContent = message;
+  promptInput.value = value;
+  promptErrorElement.textContent = "";
+  promptValidate = validate;
+  promptModal.hidden = false;
+  promptInput.focus();
+  promptInput.select();
+  return new Promise((resolve) => {
+    promptResolver = resolve;
+  });
+}
+
+function closePrompt(value: string | null) {
+  promptModal.hidden = true;
+  const r = promptResolver;
+  promptResolver = null;
+  if (r) r(value);
+}
+
+promptForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const err = promptValidate(promptInput.value);
+  if (err) {
+    promptErrorElement.textContent = err;
+    return;
+  }
+  closePrompt(promptInput.value.trim());
+});
+promptInput.addEventListener("input", () => {
+  promptErrorElement.textContent = "";
+});
+promptCancel.addEventListener("click", () => closePrompt(null));
+promptModal.addEventListener("click", (e) => {
+  if (e.target === promptModal) closePrompt(null);
+});
+
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (!modal.hidden) closeModal();
+    else if (!promptModal.hidden) closePrompt(null);
     else if (!confirmModal.hidden) closeConfirm(false);
   }
   if (e.key === "Enter" && !confirmModal.hidden) {
@@ -703,12 +797,25 @@ function compile() {
   }
 }
 
+function workspace(): Workspace {
+  return { tabs, active, main };
+}
+
+function showStorageError(message: string | null) {
+  storageErrorElement.textContent = message ?? "";
+  storageErrorElement.classList.toggle("visible", message !== null);
+}
+
 function saveTabs() {
   try {
-    localStorage.setItem(TABS_KEY, JSON.stringify(tabs));
-    localStorage.setItem(ACTIVE_KEY, String(active));
-    localStorage.setItem(MAIN_KEY, main === null ? "" : String(main));
-  } catch {}
+    saveWorkspace(localStorage, currentProject, workspace());
+    showStorageError(null);
+  } catch (e) {
+    showStorageError(
+      `Could not save your files in the browser: ${(e as Error).message}. ` +
+        "Recent changes may be lost on reload; save the project to a file.",
+    );
+  }
 }
 
 function save() {
@@ -1019,7 +1126,9 @@ const destination = document.getElementById(
 const inlinePanel = document.getElementById("inline-emulator")!;
 const inlineMount = document.getElementById("inline-emulator-mount")!;
 const inlineStatus = document.getElementById("inline-emulator-status")!;
-const inlineControlsPanel = document.getElementById("inline-emulator-controls")!;
+const inlineControlsPanel = document.getElementById(
+  "inline-emulator-controls",
+)!;
 const inlinePause = document.getElementById(
   "inline-emulator-pause",
 ) as HTMLButtonElement;
@@ -1069,7 +1178,10 @@ function updateInlineControls(busy = false) {
   inlineControlsPanel.hidden = !inlineControls;
   inlinePause.textContent = inlineControls?.paused ? "Start" : "Stop";
   const disabled = busy || !inlineControls;
-  inlinePause.disabled = inlineRestart.disabled = inlineReset.disabled = disabled;
+  inlinePause.disabled =
+    inlineRestart.disabled =
+    inlineReset.disabled =
+      disabled;
 }
 
 async function runInlineOperation(
@@ -1212,40 +1324,26 @@ themeBtn.addEventListener("click", () => {
 
 applyTheme(currentTheme());
 
-function numOrUndef(v: unknown): number | undefined {
-  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
-}
-
 async function loadTabsFromStorage(): Promise<void> {
-  try {
-    const raw = localStorage.getItem(TABS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        tabs = parsed.map((t) => ({
-          filename: String(t.filename ?? DEFAULT_FILENAME),
-          source: String(t.source ?? ""),
-          selectionStart: numOrUndef(t.selectionStart),
-          selectionEnd: numOrUndef(t.selectionEnd),
-          scrollTop: numOrUndef(t.scrollTop),
-          scrollLeft: numOrUndef(t.scrollLeft),
-        }));
-        const a = Number(localStorage.getItem(ACTIVE_KEY) ?? 0) | 0;
-        active = a < 0 || a >= tabs.length ? 0 : a;
-        const savedMain = localStorage.getItem(MAIN_KEY);
-        const m = Number(savedMain);
-        main =
-          savedMain !== null &&
-          savedMain !== "" &&
-          Number.isInteger(m) &&
-          m >= 0 &&
-          m < tabs.length
-            ? m
-            : null;
-        return;
-      }
+  currentProject = currentProjectId(localStorage);
+  if (currentProject !== null) {
+    const ws = loadProjectWorkspace(
+      localStorage,
+      currentProject,
+      DEFAULT_FILENAME,
+    );
+    if (ws) {
+      ({ tabs, active, main } = ws);
+      return;
     }
-  } catch {}
+    // The project's files are unreadable: fall back to "Without project".
+    currentProject = null;
+  }
+  const ws = loadLegacyWorkspace(localStorage, DEFAULT_FILENAME);
+  if (ws) {
+    ({ tabs, active, main } = ws);
+    return;
+  }
   let src = "";
   let name = "";
   try {
@@ -1259,6 +1357,304 @@ async function loadTabsFromStorage(): Promise<void> {
   saveTabs();
 }
 
+// --- Projects ----------------------------------------------------------------
+//
+// The toolbar shows the open project's name as a button, sized to the name
+// alone. It opens a menu with "Without project" (the original storage), the
+// saved projects and the project actions. The download button next to it saves
+// the open files to a .json file.
+
+function currentProjectName(): string {
+  if (currentProject === null) return NO_PROJECT_NAME;
+  return (
+    listProjects(localStorage).find((p) => p.id === currentProject)?.name ??
+    NO_PROJECT_NAME
+  );
+}
+
+function renderProjects() {
+  const name = currentProjectName();
+  projectNameElement.textContent = name;
+  projectButton.title = `Project: ${name}. Click to switch or manage projects.`;
+  const downloadLabel =
+    currentProject === null
+      ? "Download open files (.json)"
+      : "Download project (.json)";
+  projectDownloadButton.title = downloadLabel;
+  projectDownloadButton.setAttribute("aria-label", downloadLabel);
+  if (!projectMenu.hidden) renderProjectMenu();
+}
+
+function renderProjectMenu() {
+  projectMenu.replaceChildren();
+  const item = (
+    label: string,
+    action: () => void,
+    opts: { checked?: boolean; disabled?: boolean; icon?: Element } = {},
+  ) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute(
+      "role",
+      opts.checked === undefined ? "menuitem" : "menuitemradio",
+    );
+    if (opts.checked !== undefined)
+      b.setAttribute("aria-checked", String(opts.checked));
+    b.className = "menu-item" + (opts.checked ? " checked" : "");
+    b.textContent = label;
+    if (opts.icon) {
+      const icon = opts.icon.cloneNode(true) as Element;
+      icon.classList.add("menu-icon");
+      b.prepend(icon);
+    }
+    b.disabled = !!opts.disabled;
+    b.addEventListener("click", () => {
+      closeProjectMenu();
+      action();
+    });
+    projectMenu.appendChild(b);
+  };
+  const separator = () => {
+    const d = document.createElement("div");
+    d.className = "menu-separator";
+    d.setAttribute("role", "separator");
+    projectMenu.appendChild(d);
+  };
+  item(NO_PROJECT_NAME, () => switchProject(null), {
+    checked: currentProject === null,
+  });
+  for (const p of sortProjects(listProjects(localStorage))) {
+    item(p.name, () => switchProject(p.id), {
+      checked: p.id === currentProject,
+    });
+  }
+  separator();
+  const inProject = currentProject !== null;
+  item("New project…", () => newProject(false));
+  item("New project from open files…", () => newProject(true));
+  item("Rename project…", renameCurrentProject, { disabled: !inProject });
+  item("Delete project…", deleteCurrentProject, { disabled: !inProject });
+  separator();
+  item(
+    inProject ? "Download project…" : "Download open files…",
+    exportCurrentProject,
+    // The same icon as the download button next to the project name.
+    { icon: projectDownloadButton.querySelector("svg") ?? undefined },
+  );
+  item("Open project file…", () => projectInput.click());
+}
+
+function menuItems(): HTMLButtonElement[] {
+  return [
+    ...projectMenu.querySelectorAll<HTMLButtonElement>(".menu-item"),
+  ].filter((b) => !b.disabled);
+}
+
+function openProjectMenu() {
+  renderProjectMenu();
+  projectMenu.hidden = false;
+  projectButton.setAttribute("aria-expanded", "true");
+  const items = menuItems();
+  (items.find((b) => b.classList.contains("checked")) ?? items[0])?.focus();
+}
+
+function closeProjectMenu(refocus = false) {
+  if (projectMenu.hidden) return;
+  projectMenu.hidden = true;
+  projectButton.setAttribute("aria-expanded", "false");
+  if (refocus) projectButton.focus();
+}
+
+function switchProject(id: string | null) {
+  if (id !== currentProject) openProject(id);
+}
+
+projectButton.addEventListener("click", () => {
+  if (projectMenu.hidden) openProjectMenu();
+  else closeProjectMenu();
+});
+
+projectButton.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" && projectMenu.hidden) {
+    e.preventDefault();
+    openProjectMenu();
+  }
+});
+
+projectMenu.addEventListener("keydown", (e) => {
+  const items = menuItems();
+  const i = items.indexOf(document.activeElement as HTMLButtonElement);
+  let next: number | null = null;
+  if (e.key === "ArrowDown") next = (i + 1) % items.length;
+  else if (e.key === "ArrowUp") next = (i - 1 + items.length) % items.length;
+  else if (e.key === "Home") next = 0;
+  else if (e.key === "End") next = items.length - 1;
+  else if (e.key === "Escape" || e.key === "Tab") {
+    if (e.key === "Escape") e.preventDefault();
+    e.stopPropagation();
+    closeProjectMenu(e.key === "Escape");
+    return;
+  }
+  if (next !== null) {
+    e.preventDefault();
+    items[next]?.focus();
+  }
+});
+
+document.addEventListener("pointerdown", (e) => {
+  const t = e.target as Node;
+  if (!projectMenu.contains(t) && !projectButton.contains(t))
+    closeProjectMenu();
+});
+
+projectDownloadButton.addEventListener("click", () => exportCurrentProject());
+
+// Saves the open workspace, then opens `id` (null = "Without project").
+// `saveCurrent` is false when the open project has just been deleted.
+function openProject(id: string | null, saveCurrent = true): boolean {
+  let ws: Workspace | null;
+  if (id === null) {
+    ws = loadLegacyWorkspace(localStorage, DEFAULT_FILENAME) ?? {
+      tabs: [{ filename: DEFAULT_FILENAME, source: "" }],
+      active: 0,
+      main: null,
+    };
+  } else {
+    ws = loadProjectWorkspace(localStorage, id, DEFAULT_FILENAME);
+    if (!ws) {
+      alert("This project's files could not be read.");
+      renderProjects();
+      return false;
+    }
+  }
+  if (saveCurrent) {
+    captureView();
+    saveTabs();
+  }
+  currentProject = id;
+  ({ tabs, active, main } = ws);
+  try {
+    setCurrentProjectId(localStorage, id);
+  } catch {}
+  showTab(tabs[active]);
+  renderProjects();
+  renderTabs();
+  compile();
+  syncScroll();
+  return true;
+}
+
+function storeNewProject(name: string, ws: Workspace) {
+  let id: string;
+  try {
+    id = createProject(localStorage, name, ws).id;
+  } catch (e) {
+    alert(`Could not create the project: ${(e as Error).message}`);
+    renderProjects();
+    return;
+  }
+  openProject(id);
+}
+
+async function askProjectName(
+  message: string,
+  value: string,
+  exceptId: string | null = null,
+): Promise<string | null> {
+  return askPrompt(message, value, (v) =>
+    validateProjectName(listProjects(localStorage), v, exceptId),
+  );
+}
+
+async function newProject(fromOpenFiles: boolean) {
+  const name = await askProjectName(
+    fromOpenFiles
+      ? "Name of the new project (the open files are copied into it):"
+      : "Name of the new project:",
+    nextProjectName(listProjects(localStorage)),
+  );
+  if (name === null) return;
+  captureView();
+  const ws: Workspace = fromOpenFiles
+    ? structuredClone(workspace())
+    : {
+        tabs: [{ filename: DEFAULT_FILENAME, source: "" }],
+        active: 0,
+        main: null,
+      };
+  storeNewProject(name, ws);
+}
+
+async function renameCurrentProject() {
+  const id = currentProject;
+  if (id === null) return;
+  const name = await askProjectName(
+    "New name of the project:",
+    currentProjectName(),
+    id,
+  );
+  if (name === null) return;
+  try {
+    renameProject(localStorage, id, name);
+  } catch (e) {
+    alert(`Could not rename the project: ${(e as Error).message}`);
+  }
+  renderProjects();
+}
+
+async function deleteCurrentProject() {
+  const id = currentProject;
+  if (id === null) return;
+  const ok = await askConfirm(
+    `Delete project "${currentProjectName()}" and all its files? ` +
+      "This cannot be undone. Download it first if you may need it.",
+  );
+  if (!ok) return;
+  try {
+    deleteProject(localStorage, id);
+  } catch (e) {
+    alert(`Could not delete the project: ${(e as Error).message}`);
+    return;
+  }
+  openProject(null, false);
+}
+
+function exportCurrentProject() {
+  captureView();
+  saveTabs();
+  const name = currentProjectName();
+  const data = exportProject(name, workspace());
+  const base =
+    name
+      .trim()
+      .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_")
+      .replace(/\s+/g, " ") || "project";
+  downloadBlob(
+    JSON.stringify(data, null, 2) + "\n",
+    `${base}.asm8.json`,
+    "application/json",
+  );
+}
+
+projectInput.addEventListener("change", async () => {
+  const f = projectInput.files?.[0];
+  projectInput.value = "";
+  if (!f) return;
+  let parsed: ReturnType<typeof parseProjectFile>;
+  try {
+    parsed = parseProjectFile(await f.text());
+  } catch (e) {
+    alert(`Could not load "${f.name}": ${(e as Error).message}`);
+    return;
+  }
+  const fallback = f.name.replace(/(\.asm8)?\.json$/i, "");
+  const name = uniqueProjectName(
+    listProjects(localStorage),
+    parsed.name || fallback,
+  );
+  storeNewProject(name, parsed.workspace);
+});
+
 // Persist caret/scroll of the active tab when the page goes away so a
 // reload lands where the user left off (input already saves on each edit).
 window.addEventListener("pagehide", () => {
@@ -1269,6 +1665,7 @@ window.addEventListener("pagehide", () => {
 (async () => {
   await loadTabsFromStorage();
   showTab(tabs[active]);
+  renderProjects();
   renderTabs();
   onChange();
 })();
