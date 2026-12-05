@@ -310,19 +310,32 @@ Conventions:
   fetched example text — disambiguated names like `foo-2.asm` don't
   match, so they still prompt). Closing the last tab clears it in place
   instead of leaving zero tabs.
-- **download**: one `#download-btn` button + `<select id="download-format">`
-  picks what gets written — `asm` (default, writes the current
-  source), or one of `bin` / `rk` / `rkr` / `rks` / `pki` / `gam` (writes
-  assembled bytes). Persisted under `asm8-playground:format`. When a
-  binary format is selected but no successful assembly has happened,
-  the button is disabled; `asm` is always enabled. Binary payloads
+- **download**: `#download-btn` opens `#download-menu` (styled like the
+  project menu) listing what gets written — `asm` (the main file plus its
+  includes), or one of `rk` / `rkr` / `rks` / `pki` / `gam` / `bin`
+  (assembled bytes, disabled until assembly succeeds). There is no
+  persistent format selector; the old `asm8-playground:format` key is
+  no longer read. Binary payloads
   cover `min(start)..max(end)` with gaps zero-filled (no leading
   zero-fill, so `org 3000h` programs stay compact). Tape formats add
   a 4-byte big-endian start/end header and an `E6 + 2-byte checksum`
   trailer (rk86CheckSum); `.pki` / `.gam` also prepend an `E6` sync
   byte. `.rks` uses little-endian start/end addresses and checksum,
   without sync bytes. `.bin` is the raw payload.
-- **run** is wired to `.rk` regardless of the dropdown — the
+- **share** (`#bbcode-btn`) opens `#bbcode-modal` (80% of the
+  viewport) with a forum post for phpBB (nedopc.org): a run link and the
+  source in `[code]` blocks (main file plus includes, each titled in bold
+  when there are several). The run link is
+  `https://rk86.ru/?run=data:;name=<main>.rk;base64,<base64url .rk>`, always
+  pointing at rk86.ru even from an embed. GitHub Pages answers 414 once the
+  request reaches 8 KB, so links over `MAX_RUN_LINK_LENGTH` (8000) are
+  refused and only the source is copied. Copy puts
+  `[url=<link>]Запустить <main file>[/url]`, a blank line and the code on the
+  clipboard. The link text (`#bbcode-link-text`, prefilled with
+  `Запустить <main file>`) is editable, and the text area previews the
+  whole post exactly as it is copied. Pure helpers live in `docs/share.ts`, tested in
+  `tests/playground-share.test.ts`.
+- **run** is wired to `.rk` regardless of the download format — the
   emulator's autoload handler only accepts that envelope.
   `Ctrl/Cmd+E` triggers it. Target URL is `EMULATOR_URL`, defaulting
   to `https://rk86.ru/beta/index.html`; a same-origin embed can

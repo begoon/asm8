@@ -13,6 +13,13 @@
   silently.
 - Playground: the build time moved to a small badge in the bottom-right
   corner, and the "asm8" title is gone to give the toolbar more room.
+- Playground: the download format is chosen from a menu on the
+  **download** button instead of a permanent selector.
+- Playground: a **share** button prepares a forum post: a link that runs
+  the program at rk86.ru (the assembled `.rk` is inside the link, so it
+  needs no server) and the source in `[code]` blocks, copied together to
+  the clipboard. Programs whose link would exceed 8000 characters (the
+  rk86.ru server limit) get the source only.
 
 ## 1.0.35 — 2026-10-31
 

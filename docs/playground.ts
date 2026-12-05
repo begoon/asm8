@@ -20,6 +20,12 @@ import {
   validateProjectName,
   type Workspace,
 } from "./projects";
+import {
+  bbcodePost,
+  bbcodeSources,
+  MAX_RUN_LINK_LENGTH,
+  runLink,
+} from "./share";
 import { includeClosure, tabIncludeOptions } from "./tab-includes";
 
 // The "Example" dropdown is populated from a runtime-loaded manifest —
@@ -90,21 +96,21 @@ function tabMatchesExample(t: Tab): boolean {
 const STORAGE_KEY = "asm8-playground:source";
 const FILENAME_KEY = "asm8-playground:filename";
 const THEME_KEY = "asm8-playground:theme";
-const FORMAT_KEY = "asm8-playground:format";
 const EMULATOR_DESTINATION_KEY = "asm8-playground:emulator-destination";
 const DEFAULT_FILENAME = "program.asm";
 
 type OutputFormat = "asm" | "bin" | "rk" | "rkr" | "rks" | "pki" | "gam";
-const OUTPUT_FORMATS: readonly OutputFormat[] = [
-  "asm",
-  "bin",
-  "rk",
-  "rkr",
-  "rks",
-  "pki",
-  "gam",
+// The download menu, in display order: the source first, then the
+// assembled program in each envelope.
+const DOWNLOAD_FORMATS: readonly { format: OutputFormat; label: string }[] = [
+  { format: "asm", label: "Source (.asm)" },
+  { format: "rk", label: "Tape .rk" },
+  { format: "rkr", label: "Tape .rkr" },
+  { format: "rks", label: "Tape .rks" },
+  { format: "pki", label: "Tape .pki" },
+  { format: "gam", label: "Tape .gam" },
+  { format: "bin", label: "Raw binary (.bin)" },
 ];
-const DEFAULT_FORMAT: OutputFormat = "asm";
 
 interface Tab {
   filename: string;
@@ -167,9 +173,30 @@ const fileInput = document.getElementById("file-input") as HTMLInputElement;
 const downloadBtn = document.getElementById(
   "download-btn",
 ) as HTMLButtonElement;
-const downloadFormatSel = document.getElementById(
-  "download-format",
-) as HTMLSelectElement;
+const downloadMenu = document.getElementById("download-menu") as HTMLDivElement;
+const bbcodeButton = document.getElementById("bbcode-btn") as HTMLButtonElement;
+const bbcodeModal = document.getElementById("bbcode-modal") as HTMLDivElement;
+const bbcodeLinkTextInput = document.getElementById(
+  "bbcode-link-text",
+) as HTMLInputElement;
+const bbcodeLinkInput = document.getElementById(
+  "bbcode-link",
+) as HTMLInputElement;
+const bbcodeLinkStatus = document.getElementById(
+  "bbcode-link-status",
+) as HTMLDivElement;
+const bbcodeText = document.getElementById(
+  "bbcode-text",
+) as HTMLTextAreaElement;
+const bbcodeCopyButton = document.getElementById(
+  "bbcode-copy",
+) as HTMLButtonElement;
+const bbcodeCloseButton = document.getElementById(
+  "bbcode-close",
+) as HTMLButtonElement;
+const bbcodeCopied = document.getElementById(
+  "bbcode-copied",
+) as HTMLSpanElement;
 const runBinBtn = document.getElementById("run-bin") as HTMLButtonElement;
 const resetBtn = document.getElementById("reset") as HTMLButtonElement;
 const themeBtn = document.getElementById("theme") as HTMLButtonElement;
@@ -775,12 +802,10 @@ function compile() {
     renderHighlight(null);
     errorEl.classList.remove("visible");
     errorEl.textContent = "";
-    updateDownloadEnabled();
     runBinBtn.disabled = lastSections.length === 0;
     loadEmuBtn.disabled = lastSections.length === 0;
   } catch (e) {
     lastSections = null;
-    updateDownloadEnabled();
     runBinBtn.disabled = true;
     loadEmuBtn.disabled = true;
     if (e instanceof AsmError) {
@@ -1037,41 +1062,6 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
-function loadFormat(): OutputFormat {
-  try {
-    const v = localStorage.getItem(FORMAT_KEY);
-    if (v && (OUTPUT_FORMATS as readonly string[]).includes(v)) {
-      return v as OutputFormat;
-    }
-  } catch {}
-  return DEFAULT_FORMAT;
-}
-
-function saveFormat(f: OutputFormat) {
-  try {
-    localStorage.setItem(FORMAT_KEY, f);
-  } catch {}
-}
-
-function selectedFormat(): OutputFormat {
-  return downloadFormatSel.value as OutputFormat;
-}
-
-// .asm is always available (downloads source); binary formats require a
-// successful assembly (i.e., non-empty lastSections).
-function updateDownloadEnabled() {
-  const fmt = selectedFormat();
-  downloadBtn.disabled =
-    fmt !== "asm" && (!lastSections || lastSections.length === 0);
-}
-
-downloadFormatSel.value = loadFormat();
-updateDownloadEnabled();
-downloadFormatSel.addEventListener("change", () => {
-  saveFormat(selectedFormat());
-  updateDownloadEnabled();
-});
-
 // Save the main file (pinned main or active tab) plus every tab reachable
 // through its include chain, each as a separate download.
 function downloadSources() {
@@ -1086,8 +1076,11 @@ function downloadSources() {
   }
 }
 
-downloadBtn.addEventListener("click", () => {
-  const fmt = selectedFormat();
+function hasAssembly(): boolean {
+  return !!lastSections && lastSections.length > 0;
+}
+
+function downloadAs(fmt: OutputFormat) {
   if (fmt === "asm") {
     downloadSources();
     return;
@@ -1095,10 +1088,184 @@ downloadBtn.addEventListener("click", () => {
   const data = buildOutput(fmt);
   if (!data) return;
   downloadBlob(data, outputName(fmt), "application/octet-stream");
+}
+
+// Keyboard navigation shared by the toolbar's drop-down menus.
+function menuKeydown(
+  e: KeyboardEvent,
+  menu: HTMLElement,
+  close: (refocus: boolean) => void,
+) {
+  const items = [
+    ...menu.querySelectorAll<HTMLButtonElement>(".menu-item"),
+  ].filter((b) => !b.disabled);
+  const i = items.indexOf(document.activeElement as HTMLButtonElement);
+  let next: number | null = null;
+  if (e.key === "ArrowDown") next = (i + 1) % items.length;
+  else if (e.key === "ArrowUp") next = (i - 1 + items.length) % items.length;
+  else if (e.key === "Home") next = 0;
+  else if (e.key === "End") next = items.length - 1;
+  else if (e.key === "Escape" || e.key === "Tab") {
+    if (e.key === "Escape") e.preventDefault();
+    e.stopPropagation();
+    close(e.key === "Escape");
+    return;
+  }
+  if (next !== null) {
+    e.preventDefault();
+    items[next]?.focus();
+  }
+}
+
+// The download format is picked from a menu that opens on the button, so
+// the toolbar has no permanent format selector. The assembled formats are
+// disabled until the source assembles.
+function openDownloadMenu() {
+  downloadMenu.replaceChildren();
+  const assembled = hasAssembly();
+  for (const { format, label } of DOWNLOAD_FORMATS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.className = "menu-item";
+    b.textContent = label;
+    b.disabled = format !== "asm" && !assembled;
+    if (b.disabled) b.title = "Fix the assembly errors first";
+    b.addEventListener("click", () => {
+      closeDownloadMenu();
+      downloadAs(format);
+    });
+    downloadMenu.appendChild(b);
+  }
+  downloadMenu.hidden = false;
+  downloadBtn.setAttribute("aria-expanded", "true");
+  downloadMenu.querySelector<HTMLButtonElement>(".menu-item")?.focus();
+}
+
+function closeDownloadMenu(refocus = false) {
+  if (downloadMenu.hidden) return;
+  downloadMenu.hidden = true;
+  downloadBtn.setAttribute("aria-expanded", "false");
+  if (refocus) downloadBtn.focus();
+}
+
+downloadBtn.addEventListener("click", () => {
+  if (downloadMenu.hidden) openDownloadMenu();
+  else closeDownloadMenu();
+});
+downloadBtn.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" && downloadMenu.hidden) {
+    e.preventDefault();
+    openDownloadMenu();
+  }
+});
+downloadMenu.addEventListener("keydown", (e) =>
+  menuKeydown(e, downloadMenu, closeDownloadMenu),
+);
+document.addEventListener("pointerdown", (e) => {
+  const t = e.target as Node;
+  if (!downloadMenu.contains(t) && !downloadBtn.contains(t))
+    closeDownloadMenu();
+});
+
+// --- BBCode ------------------------------------------------------------------
+//
+// A forum post: a link that runs the assembled program at rk86.ru, titled
+// with the main file's name, followed by the source in [code] blocks (the
+// main file and everything it includes).
+
+// The open share dialog: its run link (null when there is none) and the
+// source blocks. The post is rebuilt from these as the link text is edited.
+let shareLink: string | null = null;
+let shareCode = "";
+
+function renderSharePost() {
+  bbcodeText.value = bbcodePost(
+    shareLink,
+    bbcodeLinkTextInput.value,
+    shareCode,
+  );
+  bbcodeCopied.textContent = "";
+}
+
+function openBbcode() {
+  captureView();
+  const file = asmName();
+  const liveTabs = tabs.map((tab, i) =>
+    i === active ? { filename: file, source: source.value } : tab,
+  );
+  const entry = liveTabs[main ?? active];
+  const code = bbcodeSources(includeClosure(liveTabs, entry.filename));
+  let link: string | null = null;
+  let status: string;
+  let error = true;
+  const overlap = hasAssembly() ? findOverlap(lastSections!) : null;
+  if (!hasAssembly()) {
+    status = "No run link: the source does not assemble.";
+  } else if (overlap) {
+    const [a, b] = overlap;
+    status = `No run link: sections overlap (${hex4(a.start)}-${hex4(a.end)} and ${hex4(b.start)}-${hex4(b.end)}).`;
+  } else {
+    const candidate = runLink(
+      buildOutputFile(lastSections!, "rk"),
+      outputName("rk"),
+    );
+    if (candidate.length > MAX_RUN_LINK_LENGTH) {
+      status =
+        `No run link: the program is too big. The link would be ` +
+        `${candidate.length} characters, and rk86.ru accepts at most ` +
+        `${MAX_RUN_LINK_LENGTH}. Only the source is copied.`;
+    } else {
+      link = candidate;
+      error = false;
+      status = `${link.length} of ${MAX_RUN_LINK_LENGTH} characters.`;
+    }
+  }
+  bbcodeLinkInput.value = link ?? "";
+  bbcodeLinkInput.placeholder = link ? "" : "no run link";
+  bbcodeLinkStatus.textContent = status;
+  bbcodeLinkStatus.classList.toggle("error", error);
+  shareLink = link;
+  shareCode = code;
+  bbcodeLinkTextInput.value = `Запустить ${entry.filename}`;
+  bbcodeLinkTextInput.disabled = !link;
+  renderSharePost();
+  bbcodeText.scrollTop = 0;
+  bbcodeModal.hidden = false;
+  bbcodeCopyButton.focus();
+}
+
+function closeBbcode() {
+  bbcodeModal.hidden = true;
+  bbcodeButton.focus();
+}
+
+bbcodeButton.addEventListener("click", openBbcode);
+bbcodeLinkTextInput.addEventListener("input", renderSharePost);
+bbcodeCloseButton.addEventListener("click", closeBbcode);
+bbcodeModal.addEventListener("click", (e) => {
+  if (e.target === bbcodeModal) closeBbcode();
+});
+bbcodeModal.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    closeBbcode();
+  }
+});
+bbcodeCopyButton.addEventListener("click", async () => {
+  const post = bbcodeText.value;
+  try {
+    await navigator.clipboard.writeText(post);
+    bbcodeCopied.textContent = bbcodeLinkInput.value
+      ? "Copied the link and the source."
+      : "Copied the source.";
+  } catch {
+    bbcodeCopied.textContent = "Copy failed: select the text and copy it.";
+  }
 });
 
 // The emulator's autoload handlers expect the .rk tape envelope, so
-// Run always produces .rk regardless of the download-format dropdown.
+// Run always produces .rk regardless of the download format.
 //
 // Two delivery paths:
 //
@@ -1298,12 +1465,12 @@ fileInput.addEventListener("change", async () => {
 });
 
 resetBtn.addEventListener("click", async () => {
-  const ok = await askConfirm(
-    "Reset the current tab to the 'aloha' example? This replaces its content.",
-  );
-  if (!ok) return;
   const def = EXAMPLES.find((e) => e.name === "aloha");
   if (!def) return;
+  const ok = await askConfirm(
+    `Reset the current tab to the starter program (${def.filename})? This replaces its content.`,
+  );
+  if (!ok) return;
   const defSource = await def.source;
   const uniqueName = uniqueFilename(def.filename);
   tabs[active] = { filename: uniqueName, source: defSource };
@@ -1481,25 +1648,9 @@ projectButton.addEventListener("keydown", (e) => {
   }
 });
 
-projectMenu.addEventListener("keydown", (e) => {
-  const items = menuItems();
-  const i = items.indexOf(document.activeElement as HTMLButtonElement);
-  let next: number | null = null;
-  if (e.key === "ArrowDown") next = (i + 1) % items.length;
-  else if (e.key === "ArrowUp") next = (i - 1 + items.length) % items.length;
-  else if (e.key === "Home") next = 0;
-  else if (e.key === "End") next = items.length - 1;
-  else if (e.key === "Escape" || e.key === "Tab") {
-    if (e.key === "Escape") e.preventDefault();
-    e.stopPropagation();
-    closeProjectMenu(e.key === "Escape");
-    return;
-  }
-  if (next !== null) {
-    e.preventDefault();
-    items[next]?.focus();
-  }
-});
+projectMenu.addEventListener("keydown", (e) =>
+  menuKeydown(e, projectMenu, closeProjectMenu),
+);
 
 document.addEventListener("pointerdown", (e) => {
   const t = e.target as Node;
