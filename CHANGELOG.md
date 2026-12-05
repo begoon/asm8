@@ -12,7 +12,7 @@
   project. Failed browser saves now show an error instead of being lost
   silently.
 - Playground: the build time moved to a small badge in the bottom-right
-  corner, and the title lines up with the toolbar.
+  corner, and the "asm8" title is gone to give the toolbar more room.
 
 ## 1.0.35 — 2026-10-31
 

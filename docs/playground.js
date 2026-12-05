@@ -1603,7 +1603,7 @@ var DATA_DIRECTIVES = new Set(["DB", "DW", "DS"]);
 if (false) {}
 
 // docs/build-info.ts
-var BUILD_TIME = "2026-11-29 09:23:54";
+var BUILD_TIME = "2026-12-05 09:20:46";
 
 // docs/inline-panel.ts
 var arrowSteps = new Map([
