@@ -7,7 +7,9 @@ Intel 8080 two-pass assembler in a single file (`asm8.ts`), with CLI driver.
 - `bun test` — run all tests
 - `bun run asm8.ts <file.asm> [--split] [-o <dir>]` — assemble a file
 - `bun fmt` — format with prettier (`bunx --bun prettier --write`)
-- `just publish` — bump patch version, run tests, publish to npm
+- `just bump` / `just tag` — release to npm: bump the patch version in a
+  PR, then push the `vX.Y.Z` tag on main; GitHub Actions publishes with
+  trusted publishing (see RELEASING.md)
 
 ## npm package
 
