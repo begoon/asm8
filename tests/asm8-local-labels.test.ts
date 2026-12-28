@@ -148,12 +148,6 @@ describe("local labels", () => {
     expect(e.line).toBe(2);
   });
 
-  test("expected identifier after .", () => {
-    const src = ["  org 0", "  mvi a, .", "  end"].join("\n");
-    const e = catchAsm(src);
-    expect(e.message).toBe("expected identifier after '.'");
-  });
-
   test(".org directive still works alongside dot-local labels", () => {
     const src = [
       "  .org 100h",

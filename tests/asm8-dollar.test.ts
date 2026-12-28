@@ -48,3 +48,23 @@ test("$ in a DB list advances past strings and bytes", () => {
   const split = bytes("org 200h\ndb 'ab'\ndb low($)\ndb low($)\nend\n");
   expect(joined).toEqual(split);
 });
+
+test("a lone . is the current address, same as $", () => {
+  const source = `org 100h
+x:
+.loop: dcr a
+jnz .-2
+jmp .loop
+lxi h, (. + 3) * 2
+dw 1, 2-., .
+db LOW(.)`;
+  const dollar = source
+    .replace(".-2", "$-2")
+    .replace("(. ", "($ ")
+    .replace("2-., .", "2-$, $")
+    .replace("LOW(.)", "LOW($)");
+  expect(asm(source)[0].data).toEqual(asm(dollar)[0].data);
+  expect(asm("org 192h\nnop\nnop\njnz .-2")[0].data).toEqual([
+    0, 0, 0xc2, 0x92, 1,
+  ]);
+});

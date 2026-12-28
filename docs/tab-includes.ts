@@ -35,8 +35,10 @@ export function includeClosure(
     const tab = matches[0];
     out.push(tab);
     for (const line of tab.source.split("\n")) {
-      const m = line.match(/^\s*\.?include\s+(?:"([^"]*)"|'([^']*)')/i);
-      if (m) visit(m[1] ?? m[2]);
+      const m = line.match(
+        /^\s*\.?include\s+(?:"([^"]*)"|'([^']*)'|([^\s"';]+)\s*(?:;|$))/i,
+      );
+      if (m) visit(m[1] ?? m[2] ?? m[3]);
     }
   };
   visit(entry);

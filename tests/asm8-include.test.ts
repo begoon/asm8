@@ -120,18 +120,6 @@ describe("include directive", () => {
     expect((caught as AsmError).message).toMatch(/cannot read include/);
   });
 
-  test("unquoted argument is rejected", () => {
-    const opts = makeFs({ "/root/inc.asm": "nop\n" });
-    let caught: unknown;
-    try {
-      asm(`org 0\ninclude inc.asm\nhlt\nend\n`, opts);
-    } catch (e) {
-      caught = e;
-    }
-    expect(caught).toBeInstanceOf(AsmError);
-    expect((caught as AsmError).message).toMatch(/quoted filename/);
-  });
-
   test("include without a reader throws", () => {
     let caught: unknown;
     try {
@@ -167,5 +155,25 @@ describe("include directive", () => {
     // should be skipped.
     const main = `org 0\nmvi a, 1\ninclude "inc.asm"\nmvi a, 9\n`;
     expect(bytes(main, opts)).toEqual([0x3e, 0x01, 0x06, 0x02]);
+  });
+});
+
+describe("unquoted include", () => {
+  test("filename without quotes, with a trailing comment", () => {
+    const opts = makeFs({ "/root/my-defs.inc": "mvi b, 2\n" });
+    for (const directive of ["include", ".include"]) {
+      expect(
+        bytes(`org 0\n${directive} my-defs.inc  ; comment\nhlt`, opts),
+      ).toEqual([0x06, 0x02, 0x76]);
+    }
+  });
+
+  test("spaces and unbalanced quotes are rejected", () => {
+    const opts = makeFs({});
+    for (const arg of ["a b.inc", '"a.inc', "a.inc'"]) {
+      expect(() => asm(`include ${arg}`, opts)).toThrow(
+        "invalid include filename",
+      );
+    }
   });
 });

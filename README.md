@@ -202,7 +202,7 @@ SP and PSW share encoding `3`; disambiguate by reading `text` or `op`.
 }
 ```
 
-`ds` has no literal bytes — instead:
+`ds` and `align` have no literal bytes (both use `kind: "ds"`, with the padding length as `size` for `align`) — instead:
 
 ```json
 "data": { "kind": "ds", "size": 16 }          // ds 16
@@ -231,8 +231,9 @@ Each `org` directive creates a new section. The `section name` directive names i
   iteratively re-evaluated to a fixpoint after the first pass)
 - Case-insensitive mnemonics, registers, and symbols
 - All documented Intel 8080 instructions
-- Directives: `org`, `section`, `db`, `dw`, `ds`, `equ`, `end`, `include`, `if` / `else` / `endif`, `proc` / `endp` / `return` — each may also be written with a leading dot (`.org`, `.db`, etc.) for compatibility with other assemblers
-- `include "path.asm"` — inline another source file at this point. The path is resolved relative to the **including** file's directory; nested includes follow the same rule. Self- and circular-include chains are rejected. Errors inside an included file report that file's path and line. In the web playground, the quoted name instead matches an open tab exactly (case-sensitive, with no path resolution), using its current contents. The **Main** selector defaults to the active tab. Select a specific main file to keep assembling it while editing included tabs; their gutters show addresses in that assembly, and run/load/binary downloads use the main file. Source downloads save the main file and every tab reachable through its include chain, one download per file. The selection is remembered across reloads; closing the main file returns to active-tab mode. Included fragments should omit `end`, which terminates the entire assembly. Library callers provide `AsmOptions.readInclude` to enable includes.
+- Directives: `org`, `section`, `db`, `dw`, `ds`, `align`, `equ`, `end`, `include`, `if` / `else` / `endif`, `proc` / `endp` / `return` — each may also be written with a leading dot (`.org`, `.db`, etc.) for compatibility with other assemblers
+- Text macros and build-time conditions: `#define`, `#undef`, `#ifdef`, `#ifndef`, `#else`, `#endif` (see below)
+- `include "path.asm"` — inline another source file at this point. The quotes may be left out when the path has no spaces or quotes: `include path.asm`. Macros are expanded in an unquoted path, but not in a quoted one. The path is resolved relative to the **including** file's directory; nested includes follow the same rule. Self- and circular-include chains are rejected. Errors inside an included file report that file's path and line. In the web playground, the quoted name instead matches an open tab exactly (case-sensitive, with no path resolution), using its current contents. The **Main** selector defaults to the active tab. Select a specific main file to keep assembling it while editing included tabs; their gutters show addresses in that assembly, and run/load/binary downloads use the main file. Source downloads save the main file and every tab reachable through its include chain, one download per file. The selection is remembered across reloads; closing the main file returns to active-tab mode. Included fragments should omit `end`, which terminates the entire assembly. Library callers provide `AsmOptions.readInclude` to enable includes.
 
   ```asm
   ; main.asm
@@ -244,6 +245,13 @@ Each `org` directive creates a new section. The `section name` directive names i
   ```
 
 - `ds N` reserves `N` bytes filled with 0; `ds N (F)` reserves `N` bytes filled with byte value `F`
+- `align N` pads with 0 up to the next address that is a multiple of `N`, and emits nothing if the address is already aligned; `align N (F)` pads with byte value `F`. `N` is any number from 1 to 8000h, typically a power of two, and like the `ds` count it cannot depend on a forward reference. The padding stays in the current section. A label on the same line gets the address **before** the padding, so put the label on the next line:
+
+  ```asm
+          align 256
+  table:  db 1, 2, 3           ; table is at xx00h
+  ```
+
 - Number formats: decimal (`255`), hex with `h` suffix (`0FFh`), binary with `b` suffix (`11111111b`). Suffixes are case-insensitive; for example, `mvi a,011b` loads `3`. Hex digits without the suffix (`0FF`) are an error, not zero. 8-bit immediates accept `-256..255`, so `mvi e,-1` emits `0FFh`.
 
   Binary literals accept only `0` and `1` before the `b` or `B` suffix;
@@ -265,7 +273,7 @@ Each `org` directive creates a new section. The `section name` directive names i
 - Escape sequences in strings and character literals: `\\`, `\"`, `\'`, `\n` (0Ah), `\r` (0Dh), `\t` (09h), `\0` (00h). Example: `db "line\r\n", '\0'`. Unknown escapes like `\x` are an error.
 - Expressions: `+`, `-`, `*`, `/`, `%`, `|`, `&`, `^`, `~`, `<<`, `>>`, `()` with C precedence
 - `LOW(expr)` / `HIGH(expr)` — extract low or high byte of a 16-bit value
-- `$` — current address. In an instruction it is the address of the instruction; inside a `db` / `dw` operand list it is the address of the current item, so `dw 1000, 2000-$` assembles exactly like `dw 1000` followed by `dw 2000-$` (the fig-FORTH `dw zbran, label-$` idiom works as intended)
+- `$` or a lone `.` — current address, so `jnz .-2` is the same as `jnz $-2`. In an instruction it is the address of the instruction; inside a `db` / `dw` operand list it is the address of the current item, so `dw 1000, 2000-$` assembles exactly like `dw 1000` followed by `dw 2000-$` (the fig-FORTH `dw zbran, label-$` idiom works as intended)
 - Local labels: `@name:` or `.name:` — scoped to the most recent non-local label. `foo: ... @loop:` defines the symbol `foo@loop`; `foo: ... .loop:` defines `foo.loop`. Within `foo`'s scope, `jmp @loop` / `jmp .loop` resolves to that symbol. A colon is required, just as for normal labels (this also disambiguates `.loop:` from directives like `.org` / `.db`).
 
 ```asm
@@ -312,6 +320,54 @@ A flag-driven preprocessor expands these into i8080 conditional jumps. `.if <fla
 ```
 
 Each `.if` reserves label names `@_if_<N>_else` / `@_if_<N>_exit` under the enclosing non-local label, so avoid label names starting with `@_if_`. Keep an entire `.if`/`.endif` block inside a single non-local scope — introducing a new top-level label between the jump and its target will break label resolution.
+
+### Macros: `#define` / `#undef`
+
+`#define` gives a name to a piece of text, with C preprocessor rules:
+
+```asm
+#define PUTC 0f809h
+#define PRINT(ch) mvi c, ch \ call PUTC
+#define PRINT2(a, b) PRINT(a) \ PRINT(b)
+
+        org 0
+        PRINT2('O', 'K')     ; mvi c,'O' / call / mvi c,'K' / call
+        jmp 0f86ch
+```
+
+- A macro with parameters needs `(` right after its name in the definition. It is expanded only when used with parentheses, so `BDOS(9)` and a label `BDOS` can coexist.
+- Use `\` to put several statements in one macro. The limit of 10 statements per line does not apply to expanded lines. A definition must fit on one line.
+- Names are **case-sensitive**, unlike labels and mnemonics.
+- Strings, comments, numbers and local labels (`@name`, `.name`) are never replaced.
+- Substitution is textual: with `#define N 2+3`, `N*2` is `2+3*2`. Write `#define N (2+3)`, and use parentheses around parameters too.
+- A macro applies from its definition onwards, including in files included later. Changing a macro requires `#undef NAME` first; repeating an identical definition is allowed.
+- A macro is not expanded inside its own expansion.
+- A label inside a macro body is defined on every use, so using such a macro twice in the same scope is a duplicate symbol error.
+
+Listings and error messages show the line as written, not the expanded text.
+
+### Build-time conditions: `#ifdef` / `#ifndef` / `#else` / `#endif`
+
+These include or leave out source lines depending on whether a macro is defined. Unlike `.if`, which emits jumps and tests CPU flags at run time, they emit no code.
+
+```asm
+#define WITH_DELAY
+
+#ifdef WITH_DELAY
+        call delay
+#else
+        nop
+#endif
+```
+
+Blocks nest, and must be closed in the file where they were opened. Only `#define` names are tested, not labels or `equ` symbols. `#if` and `#elif` are not supported. An `#ifndef` guard makes a file safe to include twice:
+
+```asm
+#ifndef DEFS_INC
+#define DEFS_INC
+FOO     equ 5
+#endif
+```
 
 ### Procedures: `.proc` / `.endp` / `.return`
 

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add C-style text macros and build-time conditions: `#define` (with
+  optional parameters), `#undef`, `#ifdef`, `#ifndef`, `#else` and
+  `#endif`. Use `\` to put several statements in one macro, as in
+  `#define BDOS(fn) mvi c, fn \ call bdos`. Listings and errors show the
+  line as written. Available in the CLI, npm package and playground,
+  which has a new "macros" example.
+- Add `align N` and `align N (F)`: pad with 0 or `F` to the next multiple
+  of `N` without starting a new section.
+- `include` accepts a filename without quotes (`include defs.inc`), and a
+  lone `.` in an expression means the current address, like `$`.
 - Playground projects: a project is a named set of open files. The
   **Project** button in the toolbar switches between "Without project"
   and saved projects and can create, rename (with validation) and delete
