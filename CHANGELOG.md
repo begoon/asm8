@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.36 — 2026-12-28
 
 - Add C-style text macros and build-time conditions: `#define` (with
   optional parameters), `#undef`, `#ifdef`, `#ifndef`, `#else` and
