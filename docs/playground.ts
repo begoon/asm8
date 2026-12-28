@@ -664,6 +664,7 @@ const DIRECTIVES = new Set([
   "db",
   "dw",
   "ds",
+  "align",
   "end",
   "section",
   "include",
@@ -713,8 +714,8 @@ function highlightLine(line: string): string {
       firstTok = false;
       continue;
     }
-    if (c === "$" && !/[A-Za-z0-9_]/.test(line[i + 1] ?? "")) {
-      out += `<span class="tok-number">$</span>`;
+    if ((c === "$" || c === ".") && !/[A-Za-z0-9_]/.test(line[i + 1] ?? "")) {
+      out += `<span class="tok-number">${c}</span>`;
       i++;
       firstTok = false;
       continue;
@@ -730,6 +731,15 @@ function highlightLine(line: string): string {
         firstTok = false;
         continue;
       }
+    }
+    const hash =
+      firstTok &&
+      /^#\s*(?:define|undef|ifdef|ifndef|else|endif)\b/i.exec(line.slice(i));
+    if (hash) {
+      out += `<span class="tok-directive">${esc(hash[0])}</span>`;
+      i += hash[0].length;
+      firstTok = false;
+      continue;
     }
     const idm = /^[@.]?[A-Za-z_][A-Za-z0-9_]*/.exec(line.slice(i));
     if (idm) {

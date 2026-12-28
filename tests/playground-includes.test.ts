@@ -91,3 +91,16 @@ test("includeClosure lists the entry tab and every reachable include once", () =
     "main.asm",
   ]);
 });
+
+test("includeClosure follows unquoted includes", () => {
+  const tabs = [
+    { filename: "main.asm", source: ".include a.inc ; note\ninclude b.inc" },
+    { filename: "a.inc", source: "" },
+    { filename: "b.inc", source: "" },
+  ];
+  expect(includeClosure(tabs, "main.asm").map((t) => t.filename)).toEqual([
+    "main.asm",
+    "a.inc",
+    "b.inc",
+  ]);
+});

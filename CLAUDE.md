@@ -62,9 +62,13 @@ Expressions use a recursive descent parser with C operator precedence:
 Number literals support decimal (`255`), hexadecimal (`0FFh`), and binary
 (`11111111b`). The `h` and `b` suffixes are case-insensitive; binary digits
 must be `0` or `1`. Literals work wherever expressions are accepted.
-`$` evaluates to the current address: the start of the current instruction,
+`$` (or a lone `.`) evaluates to the current address: the start of the current instruction,
 or, inside a `DB`/`DW` operand list, the address of the current item (each
 item advances `$` by its own size, so `dw a, b-$` == `dw a` / `dw b-$`).
+
+`align N [(F)]` pads to the next multiple of `N`. It shares the `DS` code
+paths (`parseDs` / `countDs` / `dsBytes` / `dsData`), which take the
+mnemonic to tell the two apart; in JSON its `data.kind` is `"ds"`.
 
 Labels: `name:` or `name mnemonic …` — the colon is required when the
 label is alone on a line, optional when followed by an instruction or
@@ -130,7 +134,7 @@ the jump and its target will break label resolution.
 
 ### File inclusion: `include` / `.include`
 
-`include "path.asm"` (single or double quotes) inlines another file at
+`include "path.asm"` (single, double or no quotes) inlines another file at
 the include site, expanded during `preprocess()` so the rest of the
 pipeline never sees that an include happened. Paths are resolved
 relative to the **including** file's directory; nested includes follow
@@ -163,6 +167,21 @@ the reader (CLI joins on `dirname(fromFile)`), not in `preprocess`.
         hlt
         end
 ```
+
+### Macros: `#define` / `#undef` / `#ifdef` / `#ifndef` / `#else` / `#endif`
+
+C-preprocessor-style text macros, expanded per line in `preprocessImpl`
+before `include` / `.if` / `.proc` are matched, so a macro may expand to
+any of those. User-facing rules are in README.md. Names are
+case-sensitive; `ctx.macros` is shared across includes, while the
+`#ifdef` stack is per file. `#if` / `#elif` are rejected explicitly.
+
+A line changed by expansion carries the original in `PPLine.src`
+(`text` is the expanded code without the comment). Passes parse `text`
+but must use `src` for `AsmError`, listing display and comments.
+Directive lines and skipped branches are kept as `text: ""` + `src`, so
+they still appear in the `.lst`. Lines with an expansion are exempt from
+`MAX_STATEMENTS_PER_LINE`.
 
 ### Procedures: `.proc` / `.endp` / `.return`
 
